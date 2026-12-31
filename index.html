@@ -10,6 +10,9 @@ h1{color:#e0440e;font-size:24px;margin:0 0 8px}
 canvas{width:100%;border-radius:14px;background:#000;display:none}
 input[type=password],#list input{box-sizing:border-box;width:100%;padding:10px;border:1px solid #bbb;border-radius:10px;font:inherit}
 #list input{margin:4px 0}
+#styles{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+#styles button{flex:1 0 30%;padding:8px;border:2px solid #e0440e;border-radius:10px;background:#fff;color:#1d1b19;font:inherit}
+#styles button.on{background:#e0440e;color:#fff}
 #status{min-height:1.9em;font-weight:700}
 small{display:block;color:#665}
 </style></head><body><main>
@@ -21,6 +24,8 @@ small{display:block;color:#665}
 <button class="btn" id="make" disabled>၂။ စာတန်းထည့်ပါ</button>
 <div id="status"></div>
 <canvas id="c"></canvas>
+<div id="styles"></div>
+<label><input type="checkbox" id="emo" checked> Emoji ပုံလေးတွေ ထည့်မယ်</label>
 <button class="btn" id="play" disabled>ကြည့်မယ်</button>
 <button class="btn" id="save" disabled>၃။ ဗီဒီယို သိမ်းမယ်</button>
 <div id="list"></div>
@@ -71,10 +76,10 @@ $('make').onclick=async()=>{
     const request={method:'POST',
       headers:{'Content-Type':'application/json','x-goog-api-key':key},
       body:JSON.stringify({contents:[{parts:[
-        {text:'Transcribe the speech exactly, in Burmese script (keep English words as spoken). Split into short caption segments of at most about 30 characters. start and end are in seconds from the beginning, as decimals. keyword is the most important word, copied exactly from text. Return nothing if there is no speech.'},
+        {text:'Transcribe the speech exactly, in Burmese script (keep English words as spoken). Split into short caption segments of at most about 30 characters. start and end are in seconds from the beginning, as decimals. keyword is the most important word, copied exactly from text. emoji is one emoji that matches the meaning of the segment. Return nothing if there is no speech.'},
         {inline_data:{mime_type:'audio/wav',data}}]}],
         generationConfig:{response_mime_type:'application/json',response_schema:{type:'ARRAY',items:{type:'OBJECT',
-          properties:{start:{type:'NUMBER'},end:{type:'NUMBER'},text:{type:'STRING'},keyword:{type:'STRING'}},required:['start','end','text','keyword']}}}})};
+          properties:{start:{type:'NUMBER'},end:{type:'NUMBER'},text:{type:'STRING'},keyword:{type:'STRING'},emoji:{type:'STRING'}},required:['start','end','text','keyword','emoji']}}}})};
     let res,j;
     for(let n=0;n<MODELS.length*2;n++){
       res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELS[n>>1]}:generateContent`,request);
@@ -96,32 +101,88 @@ function showList(){
   segs.forEach(s=>{const i=document.createElement('input');i.value=s.text;i.oninput=()=>s.text=i.value;$('list').append(i)});
 }
 
-function wrap(t,max){
-  const parts=[...new Intl.Segmenter('my',{granularity:'word'}).segment(t)].map(p=>p.segment);
-  const lines=[''];
-  for(const p of parts){const l=lines.length-1;
-    if(lines[l]&&x.measureText(lines[l]+p).width>max)lines.push(p.trimStart());else lines[l]+=p}
+const STYLES={box:'အကွက်',word:'စကားလုံးခုန်',karaoke:'အရောင်လိုက်',neon:'မီးရောင်',bold:'အကြီးဖောက်',d3:'3D',slide:'အောက်ကတက်',type:'စာရိုက်',bubble:'ရောင်စုံ'};
+let style='box';
+try{const t=localStorage.getItem('style');if(STYLES[t])style=t}catch(e){}
+for(const [k,name] of Object.entries(STYLES)){
+  const b=document.createElement('button');b.textContent=name;b.className=k===style?'on':'';
+  b.onclick=()=>{style=k;try{localStorage.setItem('style',k)}catch(e){}
+    [...$('styles').children].forEach(o=>o.className=o===b?'on':'');
+    if(!busy&&v.paused&&segs.length)v.currentTime=(segs[0].start+segs[0].end)/2};
+  $('styles').append(b);
+}
+const seg=new Intl.Segmenter('my',{granularity:'word'});
+function chunks(t){
+  const out=[];let cur='';
+  for(const {segment:p} of seg.segment(t)){
+    cur+=p;
+    if(/\s$/.test(cur)||cur.length>=8){out.push(cur);cur=''}
+  }
+  if(cur){if(cur.length<4&&out.length&&!/\s$/.test(out[out.length-1]))out[out.length-1]+=cur;else out.push(cur)}
+  return out;
+}
+function layout(t,max){
+  const lines=[{text:'',words:[]}];
+  for(const p of chunks(t)){
+    let l=lines[lines.length-1];
+    if(l.text&&x.measureText(l.text+p).width>max)lines.push(l={text:'',words:[]});
+    const w=l.text?p:p.trimStart();
+    if(w.trim())l.words.push({w,pre:l.text});
+    l.text+=w;
+  }
   return lines;
 }
-
+const back=t=>1+2.7*(t-1)**3+1.7*(t-1)**2;
+function box(cx,cy,w,h,fill){x.fillStyle=fill;x.beginPath();x.roundRect(cx-w/2,cy-h/2,w,h,h*0.3);x.fill()}
+function caption(s,now){
+  const size=Math.round(c.width*(style==='bold'?0.066:0.052)), age=now-s.start, pop=Math.min(1,age/0.18);
+  x.save();x.font=`${style==='bold'||style==='d3'?900:700} ${size}px "Noto Sans Myanmar",Pyidaungsu,sans-serif`;
+  x.textBaseline='middle';x.textAlign='left';x.lineJoin='round';
+  const lines=layout(s.text,c.width*0.84), h=size*2;
+  const count=lines.reduce((n,l)=>n+l.words.length,0);
+  const step=Math.max(0.05,(s.end-s.start)*0.8/Math.max(1,count));
+  const chars=[...seg.segment(s.text)].length, typed=Math.ceil(chars*age/Math.max(0.1,(s.end-s.start)*0.6));
+  const baseY=c.height*0.80;
+  x.translate(c.width/2,baseY);
+  if(['box','neon','d3','bubble'].includes(style)){const k=0.8+0.2*back(pop);x.scale(k,k);x.globalAlpha=pop}
+  if(style==='slide'){x.translate(0,(1-back(Math.min(1,age/0.3)))*size*3);x.globalAlpha=pop}
+  let i=0,used=0;
+  lines.forEach((l,n)=>{
+    const W=x.measureText(l.text).width, y=(n-(lines.length-1)/2)*h, x0=-W/2;
+    const hasKey=s.keyword&&l.text.includes(s.keyword);
+    if(style==='box')box(0,y,W+size,h*0.92,hasKey?'#e0440e':'rgba(0,0,0,.75)');
+    if(style==='slide'){const g=x.createLinearGradient(x0,0,-x0,0);g.addColorStop(0,'#e0440e');g.addColorStop(1,'#c2187a');box(0,y,W+size,h*0.92,g)}
+    if(style==='type'){box(0,y,W+size,h*0.92,'rgba(0,0,0,.7)')}
+    l.words.forEach(o=>{
+      const wx=x0+x.measureText(o.pre).width, ww=x.measureText(o.w).width;
+      const t=age-i*step, at=s.keyword?l.text.indexOf(s.keyword):-1, key=at>=0&&o.pre.length<at+s.keyword.length&&o.pre.length+o.w.trimEnd().length>at;
+      const color=(i%4);i++;
+      let fill=key?'#ffd60a':'#fff', text=o.w, scale=1;
+      if(style==='word'){if(t<0)return;scale=back(Math.min(1,t/0.2))}
+      if(style==='karaoke'){const on=t>=0&&t<step;fill=on?'#111':t>=step?'#ffd60a':'#fff';if(on)box(wx+ww/2,y,ww+size*0.3,h*0.8,'#ffd60a')}
+      if(style==='type'){const left=typed-used;const parts=[...seg.segment(o.w)];used+=parts.length;
+        if(left<=0)return;text=parts.slice(0,left).map(q=>q.segment).join('');fill=key?'#ffd60a':'#7CFC9A'}
+      x.save();x.translate(wx+ww/2,y);x.scale(scale,scale);x.translate(-ww/2,0);
+      if(style==='neon'){const g=key?'#ff2bd6':'#19e3ff';x.shadowColor=g;x.shadowBlur=size*0.6;x.lineWidth=size*0.12;x.strokeStyle=g;x.strokeText(text,0,0);x.shadowBlur=size*0.2;fill='#fff'}
+      if(style==='word'||style==='bold'||style==='karaoke'){x.lineWidth=size*0.22;x.strokeStyle='#000';if(!(style==='karaoke'&&t>=0&&t<step))x.strokeText(text,0,0)}
+      if(style==='d3'){x.fillStyle='#7a1f00';for(let d=Math.round(size*0.16);d>0;d--)x.fillText(text,d,d);fill=key?'#ffd60a':'#fff'}
+      if(style==='bubble'){text=o.w.trimEnd();const bw=x.measureText(text).width;box(bw/2,0,bw+size*0.2,h*0.82,key?'#111':['#e0440e','#2563eb','#16a34a','#9333ea'][color]);fill='#fff'}
+      if(style==='bold'&&key){x.translate(ww/2,0);const k=1+0.12*Math.sin(age*9);x.scale(k,k);x.translate(-ww/2,0)}
+      x.fillStyle=fill;x.fillText(text,0,0);x.restore();
+    });
+  });
+  if($('emo').checked&&s.emoji){
+    const e=size*2.2, k=back(Math.min(1,age/0.3));
+    x.shadowBlur=0;x.font=`${e}px sans-serif`;x.textAlign='center';
+    x.translate(0,-(lines.length/2)*h-e*0.6+Math.sin(age*5)*size*0.2);x.scale(k,k);x.fillStyle='#000';x.fillText(s.emoji,0,0);
+  }
+  x.restore();
+}
 function draw(){
   if(v.readyState>=2){
     x.drawImage(v,0,0,c.width,c.height);
     const s=segs.find(s=>v.currentTime>=s.start&&v.currentTime<s.end);
-    if(s){
-      const size=Math.round(c.width*0.052), pop=Math.min(1,(v.currentTime-s.start)/0.18);
-      x.save();x.font=`700 ${size}px "Noto Sans Myanmar",Pyidaungsu,sans-serif`;
-      x.textAlign='center';x.textBaseline='middle';
-      const lines=wrap(s.text,c.width*0.84), h=size*2;
-      x.translate(c.width/2,c.height*0.80);x.scale(0.8+0.2*pop,0.8+0.2*pop);x.globalAlpha=pop;
-      lines.forEach((l,n)=>{
-        const w=x.measureText(l).width+size, y=(n-(lines.length-1)/2)*h;
-        x.fillStyle=s.keyword&&l.includes(s.keyword)?'#e0440e':'rgba(0,0,0,.75)';
-        x.beginPath();x.roundRect(-w/2,y-h*0.46,w,h*0.92,size*0.4);x.fill();
-        x.fillStyle='#fff';x.fillText(l,0,y);
-      });
-      x.restore();
-    }
+    if(s)caption(s,v.currentTime);
   }
   requestAnimationFrame(draw);
 }
