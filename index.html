@@ -26,7 +26,7 @@ small{display:block;color:#665}
 <div id="list"></div>
 </main>
 <script>
-const MODEL='gemini-3.8-flash';
+const MODELS=['gemini-3.8-flash','gemini-3.6-flash','gemini-3.5-flash-lite'];
 const $=id=>document.getElementById(id), c=$('c'), x=c.getContext('2d');
 const v=document.createElement('video'); v.playsInline=true; v.preload='auto';
 let file, segs=[], ac, dest, busy=false;
@@ -68,15 +68,21 @@ $('make').onclick=async()=>{
     say('အသံ ထုတ်နေပါတယ်...');
     const data=await wavBase64(file);
     say('စကားကို နားထောင်နေပါတယ်...');
-    const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,{method:'POST',
+    const request={method:'POST',
       headers:{'Content-Type':'application/json','x-goog-api-key':key},
       body:JSON.stringify({contents:[{parts:[
         {text:'Transcribe the speech exactly, in Burmese script (keep English words as spoken). Split into short caption segments of at most about 30 characters. start and end are in seconds from the beginning, as decimals. keyword is the most important word, copied exactly from text. Return nothing if there is no speech.'},
         {inline_data:{mime_type:'audio/wav',data}}]}],
         generationConfig:{response_mime_type:'application/json',response_schema:{type:'ARRAY',items:{type:'OBJECT',
-          properties:{start:{type:'NUMBER'},end:{type:'NUMBER'},text:{type:'STRING'},keyword:{type:'STRING'}},required:['start','end','text','keyword']}}}})});
-    const j=await res.json();
-    if(!res.ok)throw new Error(j.error?.message||res.status);
+          properties:{start:{type:'NUMBER'},end:{type:'NUMBER'},text:{type:'STRING'},keyword:{type:'STRING'}},required:['start','end','text','keyword']}}}})};
+    let res,j;
+    for(let n=0;n<MODELS.length*2;n++){
+      res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELS[n>>1]}:generateContent`,request);
+      j=await res.json();
+      if(res.ok||![404,429,500,503].includes(res.status))break;
+      if(n<MODELS.length*2-1){say('လူများနေလို့ ထပ်ကြိုးစားနေပါတယ်...');await new Promise(r=>setTimeout(r,3000))}
+    }
+    if(!res.ok)throw new Error([429,503].includes(res.status)?'Google မှာ လူများနေတာ သို့မဟုတ် အခမဲ့ပမာဏ ကုန်တာပါ။ ခဏနေမှ ထပ်စမ်းပါ':j.error?.message||res.status);
     segs=JSON.parse(j.candidates[0].content.parts.map(p=>p.text||'').join(''));
     if(!segs.length)throw new Error('စကားသံ မတွေ့ပါ');
     showList();$('play').disabled=$('save').disabled=false;
