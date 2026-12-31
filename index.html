@@ -69,23 +69,33 @@ $('make').onclick=async()=>{
   if(!key){$('settings').open=true;return say('API key အရင်ထည့်ပါ')}
   if(v.duration>180)return say('၃ မိနစ်အောက် ဗီဒီယို ရွေးပါ');
   busy=true;$('make').disabled=true;
+  let step='';const t0=Date.now();
+  const tell=t=>{step=t;say(t+' ('+Math.round((Date.now()-t0)/1000)+' စက္ကန့်)')};
+  const timer=setInterval(()=>tell(step),1000);
   try{
-    say('အသံ ထုတ်နေပါတယ်...');
+    tell('အသံ ထုတ်နေပါတယ်...');
     const data=await wavBase64(file);
-    say('စကားကို နားထောင်နေပါတယ်...');
+    tell('စကားကို နားထောင်နေပါတယ်...');
     const request={method:'POST',
       headers:{'Content-Type':'application/json','x-goog-api-key':key},
       body:JSON.stringify({contents:[{parts:[
         {text:'Transcribe the speech exactly, in Burmese script (keep English words as spoken). Split into short caption segments of at most about 30 characters. start and end are in seconds from the beginning, as decimals. keyword is the most important word, copied exactly from text. emoji is one emoji that matches the meaning of the segment. Return nothing if there is no speech.'},
         {inline_data:{mime_type:'audio/wav',data}}]}],
-        generationConfig:{response_mime_type:'application/json',response_schema:{type:'ARRAY',items:{type:'OBJECT',
+        generationConfig:{thinkingConfig:{thinkingLevel:'low'},response_mime_type:'application/json',response_schema:{type:'ARRAY',items:{type:'OBJECT',
           properties:{start:{type:'NUMBER'},end:{type:'NUMBER'},text:{type:'STRING'},keyword:{type:'STRING'},emoji:{type:'STRING'}},required:['start','end','text','keyword','emoji']}}}})};
     let res,j;
     for(let n=0;n<MODELS.length*2;n++){
-      res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELS[n>>1]}:generateContent`,request);
-      j=await res.json();
+      try{
+        res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODELS[n>>1]}:generateContent`,{...request,signal:AbortSignal.timeout(60000)});
+        j=await res.json();
+      }catch(e){
+        if(e.name!=='TimeoutError')throw e;
+        res={ok:false,status:503};n|=1;
+        if(n<MODELS.length*2-1)tell('ကြာနေလို့ အရန် model နဲ့ ထပ်ကြိုးစားနေပါတယ်...');
+        continue;
+      }
       if(res.ok||![404,429,500,503].includes(res.status))break;
-      if(n<MODELS.length*2-1){say('လူများနေလို့ ထပ်ကြိုးစားနေပါတယ်...');await new Promise(r=>setTimeout(r,3000))}
+      if(n<MODELS.length*2-1){tell('လူများနေလို့ ထပ်ကြိုးစားနေပါတယ်...');await new Promise(r=>setTimeout(r,3000))}
     }
     if(!res.ok)throw new Error([429,503].includes(res.status)?'Google မှာ လူများနေတာ သို့မဟုတ် အခမဲ့ပမာဏ ကုန်တာပါ။ ခဏနေမှ ထပ်စမ်းပါ':j.error?.message||res.status);
     segs=JSON.parse(j.candidates[0].content.parts.map(p=>p.text||'').join(''));
@@ -93,7 +103,7 @@ $('make').onclick=async()=>{
     showList();$('play').disabled=$('save').disabled=false;
     say('ပြီးပါပြီ။ အောက်မှာ စာ ပြင်လို့ရပါတယ်');
   }catch(e){say('မရပါ: '+e.message)}
-  busy=false;$('make').disabled=false;
+  clearInterval(timer);busy=false;$('make').disabled=false;
 };
 
 function showList(){
