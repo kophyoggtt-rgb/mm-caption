@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="my"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>မြန်မာစာတန်း</title>
+<style>
+body{margin:0;background:#f4efe6;color:#1d1b19;font:16px/1.9 "Noto Sans Myanmar",Pyidaungsu,sans-serif}
+main{max-width:480px;margin:auto;padding:16px}
+h1{color:#e0440e;font-size:24px;margin:0 0 8px}
+.btn{display:block;box-sizing:border-box;width:100%;padding:14px;margin:10px 0;border:0;border-radius:14px;background:#e0440e;color:#fff;font:inherit;font-weight:700;text-align:center}
+.btn:disabled{opacity:.4}
+canvas{width:100%;border-radius:14px;background:#000;display:none}
+input[type=password],#list input{box-sizing:border-box;width:100%;padding:10px;border:1px solid #bbb;border-radius:10px;font:inherit}
+#list input{margin:4px 0}
+#status{min-height:1.9em;font-weight:700}
+small{display:block;color:#665}
+</style></head><body><main>
+<h1>မြန်မာစာတန်း</h1>
+<details id="settings"><summary>ဆက်တင် (တစ်ခါပဲ ထည့်ရန်)</summary>
+<input id="key" type="password" placeholder="Gemini API key">
+<small>aistudio.google.com မှာ key ယူပါ။ key ကို ဒီဖုန်းထဲမှာ သိမ်းပါတယ်။ တခြားသူကို မပေးပါနဲ့။ ဗီဒီယိုရဲ့ အသံကို Google ဆီ ပို့ပါတယ်။</small></details>
+<label class="btn">၁။ ဗီဒီယို ရွေးပါ<input id="file" type="file" accept="video/*" hidden></label>
+<button class="btn" id="make" disabled>၂။ စာတန်းထည့်ပါ</button>
+<div id="status"></div>
+<canvas id="c"></canvas>
+<button class="btn" id="play" disabled>ကြည့်မယ်</button>
+<button class="btn" id="save" disabled>၃။ ဗီဒီယို သိမ်းမယ်</button>
+<div id="list"></div>
+</main>
+<script>
+const MODEL='gemini-3.8-flash';
+const $=id=>document.getElementById(id), c=$('c'), x=c.getContext('2d');
+const v=document.createElement('video'); v.playsInline=true; v.preload='auto';
+let file, segs=[], ac, dest, busy=false;
+const say=t=>$('status').textContent=t;
+try{$('key').value=localStorage.getItem('gkey')||''}catch(e){}
+if(!$('key').value)$('settings').open=true;
+$('key').onchange=()=>{try{localStorage.setItem('gkey',$('key').value.trim())}catch(e){}};
+
+$('file').onchange=e=>{
+  if(busy||!e.target.files[0])return;
+  file=e.target.files[0]; segs=[]; $('list').innerHTML='';
+  $('play').disabled=$('save').disabled=true;
+  v.src=URL.createObjectURL(file);
+  v.onloadeddata=()=>{const k=Math.min(1,720/v.videoWidth);c.width=Math.round(v.videoWidth*k);c.height=Math.round(v.videoHeight*k);
+    c.style.display='block';$('make').disabled=false;v.currentTime=0.1;say('ဗီဒီယို ရပြီ')};
+  v.onerror=()=>say('ဒီဗီဒီယိုကို ဖွင့်လို့ မရပါ');
+};
+
+async function wavBase64(f){
+  const tmp=new AudioContext(); const buf=await tmp.decodeAudioData(await f.arrayBuffer()); tmp.close();
+  const off=new OfflineAudioContext(1,Math.ceil(buf.duration*16000),16000);
+  const s=off.createBufferSource(); s.buffer=buf; s.connect(off.destination); s.start();
+  const d=(await off.startRendering()).getChannelData(0);
+  const dv=new DataView(new ArrayBuffer(44+d.length*2));
+  const str=(o,t)=>[...t].forEach((ch,i)=>dv.setUint8(o+i,ch.charCodeAt(0)));
+  str(0,'RIFF');dv.setUint32(4,36+d.length*2,true);str(8,'WAVEfmt ');dv.setUint32(16,16,true);
+  dv.setUint16(20,1,true);dv.setUint16(22,1,true);dv.setUint32(24,16000,true);dv.setUint32(28,32000,true);
+  dv.setUint16(32,2,true);dv.setUint16(34,16,true);str(36,'data');dv.setUint32(40,d.length*2,true);
+  d.forEach((n,i)=>dv.setInt16(44+i*2,Math.max(-1,Math.min(1,n))*32767,true));
+  return new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result.split(',')[1]);fr.readAsDataURL(new Blob([dv]))});
+}
+
+$('make').onclick=async()=>{
+  const key=$('key').value.trim();
+  if(!key){$('settings').open=true;return say('API key အရင်ထည့်ပါ')}
+  if(v.duration>180)return say('၃ မိနစ်အောက် ဗီဒီယို ရွေးပါ');
+  busy=true;$('make').disabled=true;
+  try{
+    say('အသံ ထုတ်နေပါတယ်...');
+    const data=await wavBase64(file);
+    say('စကားကို နားထောင်နေပါတယ်...');
+    const res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,{method:'POST',
+      headers:{'Content-Type':'application/json','x-goog-api-key':key},
+      body:JSON.stringify({contents:[{parts:[
+        {text:'Transcribe the speech exactly, in Burmese script (keep English words as spoken). Split into short caption segments of at most about 30 characters. start and end are in seconds from the beginning, as decimals. keyword is the most important word, copied exactly from text. Return nothing if there is no speech.'},
+        {inline_data:{mime_type:'audio/wav',data}}]}],
+        generationConfig:{response_mime_type:'application/json',response_schema:{type:'ARRAY',items:{type:'OBJECT',
+          properties:{start:{type:'NUMBER'},end:{type:'NUMBER'},text:{type:'STRING'},keyword:{type:'STRING'}},required:['start','end','text','keyword']}}}})});
+    const j=await res.json();
+    if(!res.ok)throw new Error(j.error?.message||res.status);
+    segs=JSON.parse(j.candidates[0].content.parts.map(p=>p.text||'').join(''));
+    if(!segs.length)throw new Error('စကားသံ မတွေ့ပါ');
+    showList();$('play').disabled=$('save').disabled=false;
+    say('ပြီးပါပြီ။ အောက်မှာ စာ ပြင်လို့ရပါတယ်');
+  }catch(e){say('မရပါ: '+e.message)}
+  busy=false;$('make').disabled=false;
+};
+
+function showList(){
+  $('list').innerHTML='';
+  segs.forEach(s=>{const i=document.createElement('input');i.value=s.text;i.oninput=()=>s.text=i.value;$('list').append(i)});
+}
+
+function wrap(t,max){
+  const parts=[...new Intl.Segmenter('my',{granularity:'word'}).segment(t)].map(p=>p.segment);
+  const lines=[''];
+  for(const p of parts){const l=lines.length-1;
+    if(lines[l]&&x.measureText(lines[l]+p).width>max)lines.push(p.trimStart());else lines[l]+=p}
+  return lines;
+}
+
+function draw(){
+  if(v.readyState>=2){
+    x.drawImage(v,0,0,c.width,c.height);
+    const s=segs.find(s=>v.currentTime>=s.start&&v.currentTime<s.end);
+    if(s){
+      const size=Math.round(c.width*0.065), pop=Math.min(1,(v.currentTime-s.start)/0.18);
+      x.save();x.font=`700 ${size}px "Noto Sans Myanmar",Pyidaungsu,sans-serif`;
+      x.textAlign='center';x.textBaseline='middle';
+      const lines=wrap(s.text,c.width*0.84), h=size*2;
+      x.translate(c.width/2,c.height*0.72);x.scale(0.8+0.2*pop,0.8+0.2*pop);x.globalAlpha=pop;
+      lines.forEach((l,n)=>{
+        const w=x.measureText(l).width+size, y=(n-(lines.length-1)/2)*h;
+        x.fillStyle=s.keyword&&l.includes(s.keyword)?'#e0440e':'rgba(0,0,0,.75)';
+        x.beginPath();x.roundRect(-w/2,y-h*0.46,w,h*0.92,size*0.4);x.fill();
+        x.fillStyle='#fff';x.fillText(l,0,y);
+      });
+      x.restore();
+    }
+  }
+  requestAnimationFrame(draw);
+}
+draw();
+
+function audio(){
+  if(!ac){ac=new AudioContext();dest=ac.createMediaStreamDestination();
+    const s=ac.createMediaElementSource(v);s.connect(dest);s.connect(ac.destination)}
+  return ac.resume();
+}
+$('play').onclick=async()=>{await audio();v.currentTime=0;v.play()};
+
+$('save').onclick=async()=>{
+  if(!window.MediaRecorder||!c.captureStream)return say('ဒီ browser က သိမ်းလို့မရပါ။ Chrome နဲ့ စမ်းပါ');
+  busy=true;['make','play','save'].forEach(i=>$(i).disabled=true);
+  await audio();v.pause();
+  await new Promise(r=>{v.onseeked=r;v.currentTime=0});
+  const type=['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+  const stream=new MediaStream([...c.captureStream(30).getVideoTracks(),...dest.stream.getAudioTracks()]);
+  const rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:5e6}), chunks=[];
+  rec.ondataavailable=e=>chunks.push(e.data);
+  rec.onstop=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(chunks,{type}));
+    a.download='caption-video.'+(type.includes('mp4')?'mp4':'webm');a.click();
+    busy=false;['make','play','save'].forEach(i=>$(i).disabled=false);say('သိမ်းပြီးပါပြီ')};
+  v.onended=()=>{v.onended=null;rec.stop()};
+  say('သိမ်းနေပါတယ်... ဒီစာမျက်နှာကို မပိတ်ပါနဲ့');
+  rec.start();v.play();
+};
+</script></body></html>
