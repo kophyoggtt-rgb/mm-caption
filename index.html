@@ -103,11 +103,11 @@ function draw(){
     x.drawImage(v,0,0,c.width,c.height);
     const s=segs.find(s=>v.currentTime>=s.start&&v.currentTime<s.end);
     if(s){
-      const size=Math.round(c.width*0.065), pop=Math.min(1,(v.currentTime-s.start)/0.18);
+      const size=Math.round(c.width*0.052), pop=Math.min(1,(v.currentTime-s.start)/0.18);
       x.save();x.font=`700 ${size}px "Noto Sans Myanmar",Pyidaungsu,sans-serif`;
       x.textAlign='center';x.textBaseline='middle';
       const lines=wrap(s.text,c.width*0.84), h=size*2;
-      x.translate(c.width/2,c.height*0.72);x.scale(0.8+0.2*pop,0.8+0.2*pop);x.globalAlpha=pop;
+      x.translate(c.width/2,c.height*0.80);x.scale(0.8+0.2*pop,0.8+0.2*pop);x.globalAlpha=pop;
       lines.forEach((l,n)=>{
         const w=x.measureText(l).width+size, y=(n-(lines.length-1)/2)*h;
         x.fillStyle=s.keyword&&l.includes(s.keyword)?'#e0440e':'rgba(0,0,0,.75)';
